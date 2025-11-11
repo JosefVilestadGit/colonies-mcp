@@ -32,6 +32,17 @@ This MCP server provides tools to interact with ColonyOS:
 ### Colony Management
 - `get_colony` - Get information about the current colony
 
+### Development Server Management
+- `start_colonies_dev_server` - Start a local ColonyOS development environment with Docker
+- `stop_colonies_dev_server` - Stop the development server and optionally remove volumes
+- `check_colonies_server_status` - Check if the server is running and healthy
+- `get_colonies_logs` - View logs from server containers
+
+### Executor Runtime Management
+- `start_python_executor` - Start a Python executor that connects to the dev server
+- `stop_python_executor` - Stop a running Python executor
+- `list_running_executors` - List all executors started by this MCP server
+
 ## Installation
 
 1. Clone this repository:
@@ -74,27 +85,51 @@ COLONIES_EXECUTOR_NAME=your_executor_name
 COLONIES_EXECUTOR_PRVKEY=your_executor_private_key
 ```
 
-### Getting ColonyOS Credentials
+### Quick Start: Local Development Environment
 
-If you need to set up a ColonyOS environment:
+The easiest way to get started is to use the built-in dev server management tools:
+
+1. **Clone the ColonyOS repository** (if not already done):
+```bash
+cd ~/git  # or your preferred location
+git clone https://github.com/colonyos/colonies.git
+```
+
+2. **Set up the .env file** in the colonies repository:
+```bash
+cd ~/git/colonies
+cp .env.example .env
+# Edit .env if needed - the defaults work for local development
+```
+
+3. **Start the dev server using Claude**:
+Once the MCP server is configured in Claude Desktop (see below), you can simply ask Claude:
+```
+Start the ColonyOS development server
+```
+
+Claude will use the `start_colonies_dev_server` tool to automatically start all services (TimescaleDB, MinIO, Colonies server) using Docker Compose.
+
+4. **Check server status**:
+```
+Check if the ColonyOS server is running
+```
+
+**Alternative: Manual Setup**
+
+If you prefer manual setup or need custom configuration:
 
 1. **Start a ColonyOS server**:
 ```bash
-# Using docker-compose in the colonies repository
-cd /home/ayag/git/colonies
+cd ~/git/colonies
 docker-compose up -d
 ```
 
-2. **Create a colony** (requires server admin key):
-```bash
-# Using the colonies CLI
-colonies colony add --name mycolony
-```
+2. The dev environment automatically creates:
+   - A colony (check `.env` for `COLONIES_COLONY_NAME` and credentials)
+   - Docker executors via the reconciler
 
-3. **Create and approve an executor**:
-```bash
-colonies executor add --name myexecutor --type worker --approve
-```
+3. Use these credentials in your MCP server configuration
 
 See the [ColonyOS documentation](https://github.com/colonyos/colonies) for more details.
 
@@ -134,6 +169,22 @@ Edit `%APPDATA%\Claude\claude_desktop_config.json` with the same configuration.
 ## Example Usage
 
 Once configured, you can use Claude to interact with your ColonyOS cluster:
+
+**Manage Development Server:**
+```
+Start the ColonyOS development server
+Check the status of the ColonyOS server
+Show me the logs from the colonies-server
+Stop the ColonyOS development server
+```
+
+**Start an Executor:**
+```
+Start a Python executor
+List running executors
+Submit a function spec with func_name "echo" and executor_type "python-executor" with kwargs {"message": "Hello from Claude!"}
+Stop the Python executor
+```
 
 **Submit a task:**
 ```

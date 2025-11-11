@@ -2,6 +2,10 @@
 
 import json
 import os
+import subprocess
+import sys
+import time
+from pathlib import Path
 from typing import Any
 
 from mcp.server import Server
@@ -18,6 +22,9 @@ _colony_name: str | None = None
 _colony_prvkey: str | None = None
 _executor_name: str | None = None
 _executor_prvkey: str | None = None
+
+# Track running executors (name -> subprocess.Popen)
+_running_executors: dict[str, subprocess.Popen] = {}
 
 
 def get_colonies_client() -> tuple[Colonies, str, str, str, str]:
@@ -41,6 +48,46 @@ def get_colonies_client() -> tuple[Colonies, str, str, str, str]:
         _colonies_client = Colonies(server_host, server_port, server_tls)
 
     return _colonies_client, _colony_name, _colony_prvkey, _executor_name, _executor_prvkey
+
+
+def get_colonies_repo_path() -> Path:
+    """Get the path to the colonies repository."""
+    # Try common locations
+    repo_path_env = os.getenv("COLONIES_REPO_PATH")
+    if repo_path_env:
+        return Path(repo_path_env)
+
+    # Try relative to this MCP server
+    possible_paths = [
+        Path("/home/ayag/git/colonies"),
+        Path.home() / "git" / "colonies",
+        Path(__file__).parent.parent.parent.parent / "colonies",
+    ]
+
+    for path in possible_paths:
+        if path.exists() and (path / "docker-compose.yml").exists():
+            return path
+
+    raise FileNotFoundError(
+        "Could not find colonies repository. Set COLONIES_REPO_PATH environment variable."
+    )
+
+
+def run_docker_compose(args: list[str], cwd: Path) -> tuple[int, str, str]:
+    """Run docker-compose command and return exit code, stdout, stderr."""
+    try:
+        result = subprocess.run(
+            ["docker-compose"] + args,
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+        return result.returncode, result.stdout, result.stderr
+    except subprocess.TimeoutExpired:
+        return 1, "", "Command timed out after 120 seconds"
+    except FileNotFoundError:
+        return 1, "", "docker-compose command not found. Please install Docker Compose."
 
 
 @app.list_tools()
@@ -244,6 +291,108 @@ async def list_tools() -> list[Tool]:
                     },
                 },
                 "required": ["workflow_spec"],
+            },
+        ),
+        # Development server management tools
+        Tool(
+            name="start_colonies_dev_server",
+            description="Start a local ColonyOS development server using Docker Compose. "
+            "This will start TimescaleDB, MinIO, and the Colonies server with all "
+            "dependencies. Useful for local development and testing.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "detached": {
+                        "type": "boolean",
+                        "description": "Run containers in the background (default: true)",
+                        "default": True,
+                    },
+                },
+            },
+        ),
+        Tool(
+            name="stop_colonies_dev_server",
+            description="Stop the local ColonyOS development server and remove containers",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "remove_volumes": {
+                        "type": "boolean",
+                        "description": "Remove data volumes (will delete all data!)",
+                        "default": False,
+                    },
+                },
+            },
+        ),
+        Tool(
+            name="check_colonies_server_status",
+            description="Check if the ColonyOS development server is running and healthy",
+            inputSchema={
+                "type": "object",
+                "properties": {},
+            },
+        ),
+        Tool(
+            name="get_colonies_logs",
+            description="Get logs from the ColonyOS development server containers",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "service": {
+                        "type": "string",
+                        "description": "Specific service to get logs from (e.g., 'colonies-server', 'timescaledb', 'minio'). "
+                        "If not specified, shows logs from all services.",
+                    },
+                    "tail": {
+                        "type": "integer",
+                        "description": "Number of lines to show from the end of logs",
+                        "default": 100,
+                    },
+                },
+            },
+        ),
+        # Executor runtime management tools
+        Tool(
+            name="start_python_executor",
+            description="Start a Python executor that can process tasks from the dev server. "
+            "The executor will automatically register with the colony, get approved, "
+            "and start listening for tasks to execute.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "executor_name": {
+                        "type": "string",
+                        "description": "Name for this executor instance (default: mcp-executor)",
+                        "default": "mcp-executor",
+                    },
+                    "executor_type": {
+                        "type": "string",
+                        "description": "Type of executor (default: python-executor)",
+                        "default": "python-executor",
+                    },
+                },
+            },
+        ),
+        Tool(
+            name="stop_python_executor",
+            description="Stop a running Python executor",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "executor_name": {
+                        "type": "string",
+                        "description": "Name of the executor to stop (default: mcp-executor)",
+                        "default": "mcp-executor",
+                    },
+                },
+            },
+        ),
+        Tool(
+            name="list_running_executors",
+            description="List all Python executors started by this MCP server",
+            inputSchema={
+                "type": "object",
+                "properties": {},
             },
         ),
     ]
@@ -517,6 +666,360 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent]:
                     type="text",
                     text="Workflow submission requires process graph API. "
                     "For now, please submit individual function specs with parent dependencies.",
+                )
+            ]
+
+        # Development server management tools
+        elif name == "start_colonies_dev_server":
+            detached = arguments.get("detached", True)
+
+            try:
+                repo_path = get_colonies_repo_path()
+
+                # Check if .env file exists
+                env_file = repo_path / ".env"
+                if not env_file.exists():
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"Error: .env file not found at {env_file}\n\n"
+                            f"Please create a .env file in the colonies repository with required configuration.\n"
+                            f"You can use .env.example as a template.",
+                        )
+                    ]
+
+                # Start docker-compose
+                args = ["up"]
+                if detached:
+                    args.append("-d")
+
+                returncode, stdout, stderr = run_docker_compose(args, repo_path)
+
+                if returncode == 0:
+                    status_msg = "ColonyOS development server started successfully!"
+                    if detached:
+                        status_msg += "\n\nContainers are running in the background."
+                        status_msg += "\nUse 'check_colonies_server_status' to verify the server is ready."
+                        status_msg += "\nUse 'get_colonies_logs' to view logs."
+
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"{status_msg}\n\nOutput:\n{stdout}\n{stderr}",
+                        )
+                    ]
+                else:
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"Error starting ColonyOS server:\n{stderr}\n{stdout}",
+                        )
+                    ]
+
+            except FileNotFoundError as e:
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Error: {str(e)}\n\n"
+                        f"Please ensure the colonies repository is cloned and accessible.",
+                    )
+                ]
+
+        elif name == "stop_colonies_dev_server":
+            remove_volumes = arguments.get("remove_volumes", False)
+
+            try:
+                repo_path = get_colonies_repo_path()
+
+                args = ["down"]
+                if remove_volumes:
+                    args.append("-v")
+
+                returncode, stdout, stderr = run_docker_compose(args, repo_path)
+
+                if returncode == 0:
+                    msg = "ColonyOS development server stopped successfully!"
+                    if remove_volumes:
+                        msg += "\n\nWarning: All data volumes have been removed!"
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"{msg}\n\nOutput:\n{stdout}",
+                        )
+                    ]
+                else:
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"Error stopping ColonyOS server:\n{stderr}\n{stdout}",
+                        )
+                    ]
+
+            except FileNotFoundError as e:
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Error: {str(e)}",
+                    )
+                ]
+
+        elif name == "check_colonies_server_status":
+            try:
+                repo_path = get_colonies_repo_path()
+
+                # Get running containers
+                returncode, stdout, stderr = run_docker_compose(["ps"], repo_path)
+
+                if returncode != 0:
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"Error checking status:\n{stderr}\n{stdout}",
+                        )
+                    ]
+
+                # Check if colonies-server is running and healthy
+                status_lines = stdout.strip().split('\n')
+                server_running = any('colonies-server' in line and 'Up' in line for line in status_lines)
+
+                if server_running:
+                    # Try to connect to the server API
+                    try:
+                        import httpx
+                        response = httpx.get("http://localhost:50080/health", timeout=5.0)
+                        if response.status_code == 200:
+                            status = "✅ ColonyOS server is running and healthy!"
+                        else:
+                            status = "⚠️  ColonyOS server is running but not responding to health checks"
+                    except Exception:
+                        status = "⚠️  ColonyOS server containers are up but API is not yet ready"
+
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"{status}\n\nContainer status:\n{stdout}",
+                        )
+                    ]
+                else:
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"❌ ColonyOS server is not running\n\nContainer status:\n{stdout}",
+                        )
+                    ]
+
+            except FileNotFoundError as e:
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Error: {str(e)}",
+                    )
+                ]
+
+        elif name == "get_colonies_logs":
+            service = arguments.get("service")
+            tail = arguments.get("tail", 100)
+
+            try:
+                repo_path = get_colonies_repo_path()
+
+                args = ["logs", f"--tail={tail}"]
+                if service:
+                    args.append(service)
+
+                returncode, stdout, stderr = run_docker_compose(args, repo_path)
+
+                if returncode == 0:
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"Logs (last {tail} lines):\n\n{stdout}",
+                        )
+                    ]
+                else:
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"Error getting logs:\n{stderr}\n{stdout}",
+                        )
+                    ]
+
+            except FileNotFoundError as e:
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Error: {str(e)}",
+                    )
+                ]
+
+        # Executor runtime management tools
+        elif name == "start_python_executor":
+            global _running_executors
+
+            executor_name = arguments.get("executor_name", "mcp-executor")
+            executor_type = arguments.get("executor_type", "python-executor")
+
+            # Check if executor with this name is already running
+            if executor_name in _running_executors:
+                proc = _running_executors[executor_name]
+                if proc.poll() is None:  # Still running
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"Executor '{executor_name}' is already running (PID: {proc.pid})",
+                        )
+                    ]
+                else:
+                    # Process died, remove it
+                    del _running_executors[executor_name]
+
+            try:
+                # Get the path to the executor template
+                executor_script = Path(__file__).parent / "executor_template.py"
+
+                if not executor_script.exists():
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"Error: Executor template not found at {executor_script}",
+                        )
+                    ]
+
+                # Get environment variables
+                env = os.environ.copy()
+                env["EXECUTOR_NAME"] = executor_name
+                env["EXECUTOR_TYPE"] = executor_type
+
+                # Start the executor as a subprocess
+                proc = subprocess.Popen(
+                    [sys.executable, str(executor_script)],
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
+
+                _running_executors[executor_name] = proc
+
+                # Wait a moment and check if it started successfully
+                time.sleep(2)
+                if proc.poll() is not None:
+                    # Process died immediately
+                    output = proc.stdout.read() if proc.stdout else ""
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"Error starting executor '{executor_name}':\n{output}",
+                        )
+                    ]
+
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"✅ Python executor '{executor_name}' started successfully!\n\n"
+                        f"Name: {executor_name}\n"
+                        f"Type: {executor_type}\n"
+                        f"PID: {proc.pid}\n\n"
+                        f"The executor is now listening for tasks. You can submit tasks using:\n"
+                        f"submit_function_spec with executor_type='{executor_type}'",
+                    )
+                ]
+
+            except Exception as e:
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Error starting executor: {str(e)}",
+                    )
+                ]
+
+        elif name == "stop_python_executor":
+            global _running_executors
+
+            executor_name = arguments.get("executor_name", "mcp-executor")
+
+            if executor_name not in _running_executors:
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Executor '{executor_name}' is not running",
+                    )
+                ]
+
+            proc = _running_executors[executor_name]
+
+            if proc.poll() is not None:
+                # Already stopped
+                del _running_executors[executor_name]
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Executor '{executor_name}' was not running",
+                    )
+                ]
+
+            # Stop the process
+            proc.terminate()
+
+            # Wait up to 5 seconds for graceful shutdown
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                # Force kill if it doesn't stop gracefully
+                proc.kill()
+                proc.wait()
+
+            del _running_executors[executor_name]
+
+            return [
+                TextContent(
+                    type="text",
+                    text=f"✅ Executor '{executor_name}' stopped successfully",
+                )
+            ]
+
+        elif name == "list_running_executors":
+            global _running_executors
+
+            if not _running_executors:
+                return [
+                    TextContent(
+                        type="text",
+                        text="No executors are currently running",
+                    )
+                ]
+
+            # Check which executors are actually still running
+            running = []
+            to_remove = []
+
+            for name, proc in _running_executors.items():
+                if proc.poll() is None:  # Still running
+                    running.append({
+                        "name": name,
+                        "pid": proc.pid,
+                        "status": "running",
+                    })
+                else:
+                    to_remove.append(name)
+
+            # Clean up dead processes
+            for name in to_remove:
+                del _running_executors[name]
+
+            if not running:
+                return [
+                    TextContent(
+                        type="text",
+                        text="No executors are currently running",
+                    )
+                ]
+
+            return [
+                TextContent(
+                    type="text",
+                    text=f"Running executors ({len(running)}):\n\n"
+                    + json.dumps(running, indent=2),
                 )
             ]
 
