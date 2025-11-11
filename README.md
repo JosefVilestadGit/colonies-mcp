@@ -1,0 +1,221 @@
+# MCP ColonyOS Server
+
+An MCP (Model Context Protocol) server for interacting with ColonyOS, a distributed meta-orchestrator framework for seamless execution of computational workloads across heterogeneous platforms.
+
+## What is ColonyOS?
+
+ColonyOS is a distributed computing framework that creates **Compute Continuums** across cloud, edge, HPC, IoT devices, and more. It uses a broker-based architecture where:
+
+- **Colonies** are distributed runtime environments consisting of networked executors
+- **Executors** are distributed workers that pull and execute processes
+- **Processes** are computational workloads with states (WAITING → RUNNING → SUCCESS/FAILED)
+- **FunctionSpecs** define what computation to run and execution conditions
+
+## Features
+
+This MCP server provides tools to interact with ColonyOS:
+
+### Process Management
+- `submit_function_spec` - Submit computational tasks to the colony
+- `get_process` - Get detailed information about a process
+- `list_waiting_processes` - List processes waiting for execution
+- `list_running_processes` - List currently running processes
+- `list_successful_processes` - List completed successful processes
+- `list_failed_processes` - List failed processes
+
+### Executor Management
+- `list_executors` - List all registered executors
+- `get_executor` - Get detailed executor information
+- `add_executor` - Register a new executor
+- `approve_executor` - Approve an executor to start processing
+
+### Colony Management
+- `get_colony` - Get information about the current colony
+
+## Installation
+
+1. Clone this repository:
+```bash
+cd /home/ayag/git/mcp-colonies
+```
+
+2. Install dependencies:
+```bash
+pip install -e .
+```
+
+Or install from PyPI (when published):
+```bash
+pip install mcp-colonies
+```
+
+## Configuration
+
+The server requires ColonyOS credentials to be configured via environment variables.
+
+1. Copy the example environment file:
+```bash
+cp .env.example .env
+```
+
+2. Edit `.env` with your ColonyOS credentials:
+```bash
+# ColonyOS Server Configuration
+COLONIES_SERVER_HOST=localhost
+COLONIES_SERVER_PORT=8080
+COLONIES_SERVER_TLS=false
+
+# Colony Configuration
+COLONIES_COLONY_NAME=your_colony_name
+COLONIES_COLONY_PRVKEY=your_colony_private_key
+
+# Executor Configuration (optional)
+COLONIES_EXECUTOR_NAME=your_executor_name
+COLONIES_EXECUTOR_PRVKEY=your_executor_private_key
+```
+
+### Getting ColonyOS Credentials
+
+If you need to set up a ColonyOS environment:
+
+1. **Start a ColonyOS server**:
+```bash
+# Using docker-compose in the colonies repository
+cd /home/ayag/git/colonies
+docker-compose up -d
+```
+
+2. **Create a colony** (requires server admin key):
+```bash
+# Using the colonies CLI
+colonies colony add --name mycolony
+```
+
+3. **Create and approve an executor**:
+```bash
+colonies executor add --name myexecutor --type worker --approve
+```
+
+See the [ColonyOS documentation](https://github.com/colonyos/colonies) for more details.
+
+## Usage with Claude Desktop
+
+Add this server to your Claude Desktop configuration:
+
+### macOS
+Edit `~/Library/Application Support/Claude/claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "colonies": {
+      "command": "python",
+      "args": ["-m", "mcp_colonies.server"],
+      "env": {
+        "COLONIES_SERVER_HOST": "localhost",
+        "COLONIES_SERVER_PORT": "8080",
+        "COLONIES_SERVER_TLS": "false",
+        "COLONIES_COLONY_NAME": "your_colony_name",
+        "COLONIES_COLONY_PRVKEY": "your_colony_private_key",
+        "COLONIES_EXECUTOR_NAME": "your_executor_name",
+        "COLONIES_EXECUTOR_PRVKEY": "your_executor_private_key"
+      }
+    }
+  }
+}
+```
+
+### Linux
+Edit `~/.config/Claude/claude_desktop_config.json` with the same configuration.
+
+### Windows
+Edit `%APPDATA%\Claude\claude_desktop_config.json` with the same configuration.
+
+## Example Usage
+
+Once configured, you can use Claude to interact with your ColonyOS cluster:
+
+**Submit a task:**
+```
+Submit a function spec with:
+- func_name: "process_image"
+- executor_type: "gpu-worker"
+- kwargs: {"image_url": "https://example.com/image.jpg", "model": "yolo"}
+- max_exec_time: 300
+```
+
+**Check process status:**
+```
+Get the status of process abc123def456
+```
+
+**List executors:**
+```
+Show me all executors in the colony
+```
+
+**Monitor running tasks:**
+```
+List all currently running processes
+```
+
+## Development
+
+### Running in Development Mode
+
+1. Install development dependencies:
+```bash
+pip install -e ".[dev]"
+```
+
+2. Run the server directly:
+```bash
+python -m mcp_colonies.server
+```
+
+### Testing
+
+```bash
+pytest tests/
+```
+
+### Code Formatting
+
+```bash
+black src/
+ruff check src/
+```
+
+## Architecture
+
+This MCP server wraps the official [pycolonies](https://github.com/colonyos/pycolonies) Python SDK to provide MCP tools for ColonyOS operations. It:
+
+1. Initializes a ColonyOS client from environment variables
+2. Exposes ColonyOS operations as MCP tools
+3. Handles authentication using Ed25519 cryptographic signing
+4. Returns formatted results to Claude
+
+## Use Cases
+
+With this MCP server, Claude can help you:
+
+- **Monitor distributed workflows** - Check status of tasks across your compute continuum
+- **Submit computational jobs** - Deploy ML/AI workloads, data processing pipelines
+- **Manage executors** - Register and approve new workers in your colony
+- **Debug failures** - Investigate failed processes and their error messages
+- **Orchestrate complex workflows** - Submit multi-step computational pipelines
+
+## Links
+
+- [ColonyOS GitHub](https://github.com/colonyos/colonies)
+- [pycolonies SDK](https://github.com/colonyos/pycolonies)
+- [ColonyOS Documentation](https://github.com/colonyos/colonies/tree/main/docs)
+- [Model Context Protocol](https://modelcontextprotocol.io)
+
+## License
+
+MIT
+
+## Contributing
+
+Contributions are welcome! Please feel free to submit a Pull Request.
