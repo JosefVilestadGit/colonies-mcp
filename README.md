@@ -22,12 +22,17 @@ This MCP server provides tools to interact with ColonyOS:
 - `list_running_processes` - List currently running processes
 - `list_successful_processes` - List completed successful processes
 - `list_failed_processes` - List failed processes
+- `close_process_successful` - Mark a running process as successfully completed
+- `close_process_failed` - Mark a running process as failed with an error message
+- `delete_process` - Permanently delete a process and its history
 
 ### Executor Management
 - `list_executors` - List all registered executors
 - `get_executor` - Get detailed executor information
 - `add_executor` - Register a new executor
 - `approve_executor` - Approve an executor to start processing
+- `list_functions_by_executor` - List all functions that a specific executor can handle
+- `list_functions_by_colony` - List all available functions across all executors in the colony
 
 ### Colony Management
 - `get_colony` - Get information about the current colony
@@ -42,6 +47,9 @@ This MCP server provides tools to interact with ColonyOS:
 - `start_python_executor` - Start a Python executor that connects to the dev server
 - `stop_python_executor` - Stop a running Python executor
 - `list_running_executors` - List all executors started by this MCP server
+
+### Security & Key Management
+- `generate_keypair` - Generate a new Ed25519 keypair (ID and private key) for colonies, executors, users, or servers
 
 ## Installation
 
@@ -178,6 +186,12 @@ Show me the logs from the colonies-server
 Stop the ColonyOS development server
 ```
 
+**Generate Keypairs:**
+```
+Generate a keypair for a new colony
+Generate a keypair for an executor
+```
+
 **Start an Executor:**
 ```
 Start a Python executor
@@ -205,9 +219,23 @@ Get the status of process abc123def456
 Show me all executors in the colony
 ```
 
+**Discover available functions:**
+```
+What functions are available in the colony?
+What functions can the executor "mcp-executor" handle?
+List all functions by colony
+```
+
 **Monitor running tasks:**
 ```
 List all currently running processes
+```
+
+**Manage process lifecycle:**
+```
+Mark process abc123 as successful
+Mark process def456 as failed with error message "Timeout exceeded"
+Delete process xyz789
 ```
 
 ## Development

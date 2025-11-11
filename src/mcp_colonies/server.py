@@ -10,7 +10,7 @@ from typing import Any
 
 from mcp.server import Server
 from mcp.types import Tool, TextContent
-from pycolonies import Colonies, func_spec
+from pycolonies import Colonies, func_spec, Crypto
 
 
 # Initialize MCP server
@@ -211,6 +211,58 @@ async def list_tools() -> list[Tool]:
                 },
             },
         ),
+        Tool(
+            name="close_process_successful",
+            description="Mark a running process as successfully completed. "
+            "This closes the process with a successful status. "
+            "Requires executor privileges.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "process_id": {
+                        "type": "string",
+                        "description": "The process ID to close as successful",
+                    },
+                },
+                "required": ["process_id"],
+            },
+        ),
+        Tool(
+            name="close_process_failed",
+            description="Mark a running process as failed. "
+            "This closes the process with a failed status and optional error message. "
+            "Requires executor privileges.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "process_id": {
+                        "type": "string",
+                        "description": "The process ID to close as failed",
+                    },
+                    "error_message": {
+                        "type": "string",
+                        "description": "Error message explaining why the process failed",
+                    },
+                },
+                "required": ["process_id"],
+            },
+        ),
+        Tool(
+            name="delete_process",
+            description="Delete a process from the system. "
+            "This permanently removes the process and its history. "
+            "Use with caution - this action cannot be undone.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "process_id": {
+                        "type": "string",
+                        "description": "The process ID to delete",
+                    },
+                },
+                "required": ["process_id"],
+            },
+        ),
         # Executor tools
         Tool(
             name="list_executors",
@@ -264,6 +316,30 @@ async def list_tools() -> list[Tool]:
                     },
                 },
                 "required": ["executor_id"],
+            },
+        ),
+        Tool(
+            name="list_functions_by_executor",
+            description="List all functions registered by a specific executor. "
+            "This shows what capabilities/functions the executor can execute.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "executor_name": {
+                        "type": "string",
+                        "description": "The executor name to query for functions",
+                    },
+                },
+                "required": ["executor_name"],
+            },
+        ),
+        Tool(
+            name="list_functions_by_colony",
+            description="List all functions available in the colony. "
+            "This shows all capabilities across all executors in the colony.",
+            inputSchema={
+                "type": "object",
+                "properties": {},
             },
         ),
         # Colony tools
@@ -393,6 +469,24 @@ async def list_tools() -> list[Tool]:
             inputSchema={
                 "type": "object",
                 "properties": {},
+            },
+        ),
+        # Security/Crypto tools
+        Tool(
+            name="generate_keypair",
+            description="Generate a new Ed25519 keypair (ID and private key). "
+            "This is equivalent to 'colonies security generate' command. "
+            "Use this to create identities for colonies, executors, users, or servers. "
+            "Returns both the ID (public identity) and private key.",
+            inputSchema={
+                "type": "object",
+                "properties": {
+                    "purpose": {
+                        "type": "string",
+                        "description": "Description of what this keypair will be used for (e.g., 'colony', 'executor', 'user', 'server')",
+                        "default": "general",
+                    },
+                },
             },
         ),
     ]
@@ -561,6 +655,86 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent]:
                 )
             ]
 
+        elif name == "close_process_successful":
+            process_id = arguments["process_id"]
+
+            try:
+                # Close the process as successful
+                colonies.close_successful(process_id, executor_prvkey or colony_prvkey)
+
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"✅ Process {process_id} marked as successful!",
+                    )
+                ]
+
+            except Exception as e:
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Error closing process as successful: {str(e)}\n\n"
+                        f"Note: You need executor privileges to close processes. "
+                        f"Make sure COLONIES_EXECUTOR_PRVKEY is set.",
+                    )
+                ]
+
+        elif name == "close_process_failed":
+            process_id = arguments["process_id"]
+            error_message = arguments.get("error_message", "Process marked as failed")
+
+            try:
+                # Close the process as failed
+                colonies.close_failed(
+                    process_id,
+                    error_message,
+                    executor_prvkey or colony_prvkey,
+                )
+
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"✅ Process {process_id} marked as failed!\n\n"
+                        f"Error message: {error_message}",
+                    )
+                ]
+
+            except Exception as e:
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Error closing process as failed: {str(e)}\n\n"
+                        f"Note: You need executor privileges to close processes. "
+                        f"Make sure COLONIES_EXECUTOR_PRVKEY is set.",
+                    )
+                ]
+
+        elif name == "delete_process":
+            process_id = arguments["process_id"]
+
+            try:
+                # Delete the process
+                colonies.delete_process(process_id, colony_prvkey)
+
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"✅ Process {process_id} deleted successfully!\n\n"
+                        f"⚠️  This action cannot be undone. The process and its history "
+                        f"have been permanently removed.",
+                    )
+                ]
+
+            except Exception as e:
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Error deleting process: {str(e)}\n\n"
+                        f"Note: You need colony owner privileges to delete processes. "
+                        f"Make sure COLONIES_COLONY_PRVKEY is set.",
+                    )
+                ]
+
         # Executor management tools
         elif name == "list_executors":
             executors = colonies.get_executors(colony_name, colony_prvkey)
@@ -635,6 +809,103 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent]:
                     text=f"Executor {executor_id} approved successfully!",
                 )
             ]
+
+        elif name == "list_functions_by_executor":
+            executor_name = arguments["executor_name"]
+
+            try:
+                # Get functions registered by this executor
+                functions = colonies.get_functions_by_executor(
+                    colony_name,
+                    executor_name,
+                    colony_prvkey,
+                )
+
+                if not functions:
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"No functions registered by executor '{executor_name}'",
+                        )
+                    ]
+
+                result = [
+                    {
+                        "function_name": f.funcname,
+                        "executor_name": f.executorname,
+                    }
+                    for f in functions
+                ]
+
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Functions registered by executor '{executor_name}' ({len(result)}):\n\n"
+                        + json.dumps(result, indent=2),
+                    )
+                ]
+
+            except Exception as e:
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Error getting functions for executor: {str(e)}",
+                    )
+                ]
+
+        elif name == "list_functions_by_colony":
+            try:
+                # Get all functions available in the colony
+                functions = colonies.get_functions_by_colony(
+                    colony_name,
+                    colony_prvkey,
+                )
+
+                if not functions:
+                    return [
+                        TextContent(
+                            type="text",
+                            text=f"No functions registered in colony '{colony_name}'",
+                        )
+                    ]
+
+                result = [
+                    {
+                        "function_name": f.funcname,
+                        "executor_name": f.executorname,
+                    }
+                    for f in functions
+                ]
+
+                # Group by executor for better readability
+                by_executor = {}
+                for f in functions:
+                    if f.executorname not in by_executor:
+                        by_executor[f.executorname] = []
+                    by_executor[f.executorname].append(f.funcname)
+
+                summary = "\n".join([
+                    f"  {executor}: {', '.join(funcs)}"
+                    for executor, funcs in sorted(by_executor.items())
+                ])
+
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Functions available in colony '{colony_name}' ({len(result)} total):\n\n"
+                        f"{summary}\n\n"
+                        f"Detailed list:\n"
+                        + json.dumps(result, indent=2),
+                    )
+                ]
+
+            except Exception as e:
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Error getting functions for colony: {str(e)}",
+                    )
+                ]
 
         # Colony tools
         elif name == "get_colony":
@@ -1022,6 +1293,44 @@ async def call_tool(name: str, arguments: Any) -> list[TextContent]:
                     + json.dumps(running, indent=2),
                 )
             ]
+
+        # Security/Crypto tools
+        elif name == "generate_keypair":
+            purpose = arguments.get("purpose", "general")
+
+            try:
+                # Create a new Crypto instance which generates a new keypair
+                crypto = Crypto()
+
+                # Get the private key
+                prvkey = crypto.prvkey()
+
+                # Derive the ID from the private key
+                identity_id = crypto.id(prvkey)
+
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"✅ New Ed25519 keypair generated!\n\n"
+                        f"Purpose: {purpose}\n\n"
+                        f"ID (Public Identity):\n{identity_id}\n\n"
+                        f"Private Key:\n{prvkey}\n\n"
+                        f"⚠️  IMPORTANT: Keep the private key secure and never share it!\n"
+                        f"The ID is public and can be shared.\n\n"
+                        f"Example usage:\n"
+                        f"- Colony: Use ID as COLONIES_COLONY_ID and prvkey as COLONIES_COLONY_PRVKEY\n"
+                        f"- Executor: Use ID as COLONIES_EXECUTOR_ID and prvkey as COLONIES_EXECUTOR_PRVKEY\n"
+                        f"- Server: Use ID as COLONIES_SERVER_ID and prvkey as COLONIES_SERVER_PRVKEY",
+                    )
+                ]
+
+            except Exception as e:
+                return [
+                    TextContent(
+                        type="text",
+                        text=f"Error generating keypair: {str(e)}",
+                    )
+                ]
 
         else:
             return [
